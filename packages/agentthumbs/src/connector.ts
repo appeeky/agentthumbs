@@ -47,6 +47,8 @@ export interface ConnectorOptions {
   approvalTimeoutMs?: number;
   /** How often to look for plugged or unplugged phones. */
   devicePollMs?: number;
+  /** How long the first device scan may delay joining the relay. Default 3 s. */
+  helloTimeoutMs?: number;
   /**
    * WebDriverAgent options when the connector creates its own runtime, for
    * example `{ autoStart: true }` to build and start it on connected iPhones.
@@ -68,6 +70,13 @@ interface PendingApproval {
 }
 
 const MAX_BACKOFF_MS = 30_000;
+/** Longest the first device scan may hold back the hello. */
+const HELLO_TIMEOUT_MS = 3_000;
+const STILL_SCANNING = "Still looking for phones. An iPhone can take a few minutes to start the first time.";
+
+function delay(ms: number): Promise<undefined> {
+  return new Promise((resolve) => setTimeout(() => resolve(undefined), ms));
+}
 
 /**
  * Keeps an outbound WebSocket to a relay and runs its invocations on the
@@ -162,14 +171,25 @@ export class Connector extends EventEmitter {
     this.socket = socket;
 
     socket.on("open", async () => {
-      const { devices, problems } = await this.scanDevices();
+      // Say hello within a few seconds even when a scan is slow: starting
+      // WebDriverAgent on an iPhone can take minutes, and a socket that sends
+      // nothing that long is dropped by proxies (close 1006) before it joins.
+      const scan = this.scanDevices();
+      const first = await Promise.race([scan, delay(this.options.helloTimeoutMs ?? HELLO_TIMEOUT_MS)]);
+      if (this.socket !== socket) return;
       this.send({
         type: "hello",
         protocol: PROTOCOL_VERSION,
         connector: { name: this.name, version: VERSION, platform: process.platform },
-        devices,
-        problems,
+        devices: first?.devices ?? [],
+        problems: first ? first.problems : [STILL_SCANNING],
       });
+      if (!first) {
+        // Report the phones as soon as the slow scan finishes.
+        void scan.then(({ devices, problems }) => {
+          if (this.socket === socket) this.send({ type: "devices", devices, problems });
+        });
+      }
       clearInterval(this.pollTimer);
       this.pollTimer = setInterval(() => void this.pushDevices(), this.options.devicePollMs ?? 10_000);
     });
