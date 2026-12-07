@@ -12,6 +12,47 @@ Agent ──MCP over HTTP──► relay ◄══WebSocket══ agentthumbs se
          (Bearer token)   /mcp      /connect      (Bearer token)
 ```
 
+## Use a hosted relay
+
+A hosted relay such as [Appeeky](https://appeeky.com) gives each computer its
+own connector token through a browser login, so there is nothing to copy:
+
+```bash
+agentthumbs login              # opens the browser; confirm the code it shows
+agentthumbs service install    # keep sharing in the background, also after a restart
+```
+
+Or run `agentthumbs serve` in a terminal instead of installing the service.
+`agentthumbs login --server <url>` signs in to another hosted relay, and
+`agentthumbs logout` revokes the token. Revoking it from the relay's dashboard
+disconnects the computer at once.
+
+On Linux, run `loginctl enable-linger $USER` so the service keeps running while
+you are logged out. On macOS the service is a launchd agent, so it runs while
+your user is logged in; turn on automatic login for an always-on Mac.
+
+### Offering login on your own server
+
+`login` works with any server that publishes `/.well-known/agentthumbs`:
+
+```json
+{
+  "name": "Example",
+  "relay": "wss://phones.example.com/connect",
+  "device_authorization_endpoint": "https://api.example.com/device/code",
+  "token_endpoint": "https://api.example.com/device/token",
+  "revocation_endpoint": "https://api.example.com/device/revoke"
+}
+```
+
+The two endpoints follow the OAuth 2.0 device authorization grant
+([RFC 8628](https://www.rfc-editor.org/rfc/rfc8628)) with JSON bodies. The
+token response is `{ "access_token", "token_type": "Bearer" }` and may add
+`relay`, `account` and `connector_name`. `revocation_endpoint` receives the
+token as a bearer on logout. Have `RelayHub`'s `authenticate` return
+`{ tenant, credential }` for these tokens, and call
+`hub.disconnect((c) => c.credential === id)` when one is revoked.
+
 ## Run your own relay
 
 Install agentthumbs on both machines first: `npm install -g @appeeky/agentthumbs`.
@@ -75,7 +116,10 @@ tools and the relay, without drivers or native modules.
 - `RelayHub` handles connectors on any Node HTTP server through
   `handleUpgrade`. Its `authenticate` callback receives the bearer token and
   returns a tenant id, or `null` to refuse; each tenant sees only its own
-  connectors.
+  connectors. Return `{ tenant, credential }` to remember which credential a
+  connector used; `disconnect(filter)` closes the matching connectors (close
+  code 4001), for example when that credential is revoked. `noConnectorHint`
+  sets what `devices` reports when a tenant has no connector online.
 - `registerPhoneTools(server, service, { prefix })` adds the phone tools to
   your own MCP server, backed by any `PhoneService`. For the hub, that is an
   object whose `invoke` calls `hub.invoke(invocation, { tenant, onApproval })`,
