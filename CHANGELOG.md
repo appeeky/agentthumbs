@@ -2,6 +2,12 @@
 
 All notable changes to agentthumbs. The project follows [Semantic Versioning](https://semver.org); while it is at 0.x, a minor version can change the API.
 
+## 0.4.1 (2026-12-07)
+
+### Fixes
+
+- **connector:** join the relay before a slow device scan finishes ([af5a92a](https://github.com/appeeky/agentthumbs/commit/af5a92abd495522c0036a5226b650bb00853ddf2))
+
 ## 0.4.0 (2026-12-07)
 
 ### Features
