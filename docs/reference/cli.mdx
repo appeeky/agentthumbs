@@ -24,6 +24,11 @@ relay and token from, in order: `--relay` and `--token`, `AGENTTHUMBS_RELAY_URL`
 and `AGENTTHUMBS_RELAY_TOKEN`, then the login saved by `agentthumbs login`. A
 relay given on the command line never gets the saved token.
 
+On macOS, `serve` also builds and starts WebDriverAgent on connected iPhones, as
+`ios setup` does, so iPhones work without a second terminal. It needs Xcode and
+an Apple signing team (`--team`, or `AGENTTHUMBS_IOS_TEAM`); when something is
+missing, `devices` says what. `--no-ios` turns it off.
+
 ## Hosted relays
 
 | Command | What it does |
@@ -31,7 +36,7 @@ relay given on the command line never gets the saved token.
 | `login [--server url] [--name n] [--no-open]` | Sign in to a hosted relay (default `https://api.appeeky.com`) and save a connector token |
 | `logout` | Revoke the saved token on the server and delete it |
 | `whoami` | Show the saved server, account, relay and connector name |
-| `service install [--name n] [--approval relay\|dialog\|off]` | Run `serve` in the background at login: a launchd agent on macOS, a systemd user unit on Linux |
+| `service install [--name n] [--approval relay\|dialog\|off] [--team t] [--no-ios]` | Run `serve` in the background at login: a launchd agent on macOS, a systemd user unit on Linux |
 | `service uninstall` | Stop and remove the service |
 | `service status` | Whether the service is installed and running, and where its logs are |
 

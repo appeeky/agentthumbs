@@ -35,10 +35,11 @@ Usage:
                                                         Sign in to a hosted relay (default ${DEFAULT_SERVER})
   agentthumbs logout                                    Revoke and forget the saved relay token
   agentthumbs whoami                                    Show the saved relay login
-  agentthumbs serve [--relay <wss url> --token t] [--name n] [--approval relay|dialog|off]
+  agentthumbs serve [--relay <wss url> --token t] [--name n] [--approval relay|dialog|off] [--no-ios]
                                                         Share this computer's phones with a relay
-                                                        (uses the saved login when no relay is given)
-  agentthumbs service <install|uninstall|status> [--name n]
+                                                        (uses the saved login when no relay is given;
+                                                        on macOS also starts WebDriverAgent for iPhones)
+  agentthumbs service <install|uninstall|status> [--name n] [--team t] [--no-ios]
                                                         Run serve in the background at login (launchd / systemd)
   agentthumbs relay [--port 8787]                       Run a relay: connectors on /connect, MCP on /mcp
   agentthumbs devices                                   List connected phones
@@ -64,6 +65,7 @@ Options:
   --token <t>     Relay token for serve/relay (or AGENTTHUMBS_RELAY_TOKEN)
   --server <url>  Server to log in to (default ${DEFAULT_SERVER})
   --no-open       Do not open the browser during login
+  --no-ios        serve: don't build and start WebDriverAgent on connected iPhones
 
 Coordinates are pixels in the last observation's screenshot (${HOME}/last.jpg).`;
 
@@ -87,6 +89,7 @@ async function main(): Promise<void> {
       port: { type: "string" },
       server: { type: "string" },
       "no-open": { type: "boolean", default: false },
+      "no-ios": { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -150,7 +153,12 @@ async function main(): Promise<void> {
   }
 
   if (command === "service") {
-    await runServiceCommand(args[0], values.name, values.approval);
+    await runServiceCommand(args[0], {
+      name: values.name,
+      approval: values.approval,
+      team: values.team,
+      noIos: values["no-ios"],
+    });
     return;
   }
 
@@ -171,7 +179,20 @@ async function main(): Promise<void> {
     const approval = (values.approval ?? "relay") as ConnectorApproval;
     if (!["relay", "dialog", "off"].includes(approval)) fail(`Unknown approval mode "${approval}".`);
     const name = values.name ?? (flagRelay ? undefined : saved?.name);
-    const connector = new Connector({ relayUrl, token, approval, ...(name ? { name } : {}) });
+    // Like Appeeky Desktop: on a Mac, build and start WebDriverAgent on connected iPhones, so
+    // `ios setup` need not run in another terminal. Needs Xcode and a signing team; without
+    // them iPhones report why in `devices` and Android keeps working.
+    const ios = process.platform === "darwin" && !values["no-ios"];
+    const team = values.team ?? process.env.AGENTTHUMBS_IOS_TEAM;
+    const connector = new Connector({
+      relayUrl,
+      token,
+      approval,
+      ...(name ? { name } : {}),
+      ...(ios
+        ? { wda: { autoStart: true, ...(team ? { team } : {}), onLog: (line: string) => console.error(`[ios] ${line}`) } }
+        : {}),
+    });
     connector.on("status", (status: ConnectorStatus) => {
       if (status.state === "connected") console.error(`Connected to ${relayUrl}`);
       else if (status.state === "disconnected")
@@ -301,7 +322,10 @@ async function runIosCommand(sub: string | undefined, team: string | undefined, 
   fail("Usage: agentthumbs ios <teams|devices|setup> [--team <id|name>] [--udid <udid>]");
 }
 
-async function runServiceCommand(sub: string | undefined, name: string | undefined, approval: string | undefined): Promise<void> {
+async function runServiceCommand(
+  sub: string | undefined,
+  { name, approval, team, noIos }: { name?: string; approval?: string; team?: string; noIos: boolean },
+): Promise<void> {
   if (sub === "install") {
     if (!readCredentials(HOME)) fail("Run `agentthumbs login` first: the service uses the saved login.");
     if (approval && !["relay", "dialog", "off"].includes(approval)) fail(`Unknown approval mode "${approval}".`);
@@ -312,7 +336,12 @@ async function runServiceCommand(sub: string | undefined, name: string | undefin
     const paths = await installService({
       node: cli.node,
       bin: cli.bin,
-      args: [...(name ? ["--name", name] : []), ...(approval ? ["--approval", approval] : [])],
+      args: [
+        ...(name ? ["--name", name] : []),
+        ...(approval ? ["--approval", approval] : []),
+        ...(team ? ["--team", team] : []),
+        ...(noIos ? ["--no-ios"] : []),
+      ],
       home: HOME,
       path: servicePath(),
       ...(process.env.AGENTTHUMBS_HOME ? { agentthumbsHome: process.env.AGENTTHUMBS_HOME } : {}),
@@ -337,7 +366,7 @@ async function runServiceCommand(sub: string | undefined, name: string | undefin
     }
     return;
   }
-  fail("Usage: agentthumbs service <install|uninstall|status> [--name n] [--approval relay|dialog|off]");
+  fail("Usage: agentthumbs service <install|uninstall|status> [--name n] [--approval relay|dialog|off] [--team t] [--no-ios]");
 }
 
 function target(arg: string | undefined): Target {
