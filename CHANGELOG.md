@@ -2,6 +2,14 @@
 
 All notable changes to agentthumbs. The project follows [Semantic Versioning](https://semver.org); while it is at 0.x, a minor version can change the API.
 
+## 0.4.0 (2026-12-07)
+
+### Features
+
+- **serve:** start WebDriverAgent on connected iPhones, stop helpers on exit ([54b2929](https://github.com/appeeky/agentthumbs/commit/54b29294d864c51ab5c1faa6295947a44d084b3b))
+- **cli:** login to hosted relays, serve from the saved login, background service ([a45c9f5](https://github.com/appeeky/agentthumbs/commit/a45c9f508dbcc41a004835c0d1deaf4b24f1b390))
+- **relay:** track connector credentials, disconnect by filter, configurable no-connector hint ([b5a0096](https://github.com/appeeky/agentthumbs/commit/b5a00967bc629467c81e6399a765fe9e7facf86e))
+
 ## 0.3.1 (2026-10-03)
 
 ### Fixes
