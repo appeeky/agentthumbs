@@ -15,6 +15,7 @@ import {
 import { toWireError } from "./errors.js";
 import { LocalPhoneService } from "./service.js";
 import { createAgentThumbs } from "./setup.js";
+import type { WdaProviderOptions } from "./drivers/wda/index.js";
 import { VERSION } from "./tools.js";
 
 export type ConnectorApproval = "relay" | "dialog" | "off";
@@ -46,6 +47,12 @@ export interface ConnectorOptions {
   approvalTimeoutMs?: number;
   /** How often to look for plugged or unplugged phones. */
   devicePollMs?: number;
+  /**
+   * WebDriverAgent options when the connector creates its own runtime, for
+   * example `{ autoStart: true }` to build and start it on connected iPhones.
+   * Ignored with `thumbs`.
+   */
+  wda?: WdaProviderOptions;
 }
 
 export type ConnectorStatus =
@@ -79,6 +86,8 @@ export class Connector extends EventEmitter {
   private readonly pw: AgentThumbs;
   private readonly name: string;
   private statusValue: ConnectorStatus = { state: "connecting" };
+  /** Whether this connector created its runtime, and so stops it. */
+  private readonly ownsThumbs: boolean;
 
   constructor(private readonly options: ConnectorOptions) {
     super();
@@ -91,7 +100,9 @@ export class Connector extends EventEmitter {
       createAgentThumbs({
         ...(approver ? { approver } : {}),
         policy: { ...options.policy, ...(mode === "off" ? { requireApproval: false } : {}) },
+        ...(options.wda ? { wda: options.wda } : {}),
       });
+    this.ownsThumbs = !options.thumbs;
     this.service = new LocalPhoneService(this.pw);
   }
 
@@ -129,6 +140,8 @@ export class Connector extends EventEmitter {
       pending.resolve(false);
       this.approvals.delete(id);
     }
+    // Helpers this connector started (WebDriverAgent, iproxy) go with it; a shared runtime is the host's.
+    if (this.ownsThumbs) this.pw.stop();
     this.setStatus({ state: "stopped" });
   }
 

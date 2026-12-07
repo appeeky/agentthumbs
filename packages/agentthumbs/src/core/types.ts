@@ -95,6 +95,8 @@ export interface DriverProvider {
   discover(): Promise<DeviceDriver[]>;
   /** Human-readable reasons this provider finds no devices, such as missing permissions. */
   diagnose?(): Promise<string[]>;
+  /** Stops anything the provider started, such as helper processes. */
+  stop?(): void;
 }
 
 /** Produces elements from pixels when a driver has no UI tree (for example OCR). */

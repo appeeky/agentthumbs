@@ -16,6 +16,14 @@ import { discoverIosDevices, findSigningTeams, pickTeam, WdaProvider } from "./d
 import { macDialogApprover, ttyApprover } from "./approval.js";
 import { Connector, type ConnectorApproval, type ConnectorStatus } from "./connector.js";
 import { runRelay } from "./relay.js";
+import {
+  currentCli,
+  installService,
+  servicePath,
+  serviceStatus,
+  uninstallService,
+} from "./daemon.js";
+import { DEFAULT_SERVER, login, LoginError, logout, openBrowser, readCredentials } from "./login.js";
 import { runMcpServer, type ApprovalMode } from "./mcp.js";
 import { createAgentThumbs, HOME } from "./setup.js";
 
@@ -23,8 +31,16 @@ const USAGE = `agentthumbs: give your AI agent a real phone
 
 Usage:
   agentthumbs mcp [--approval auto|elicit|dialog|off]   Start the MCP server (stdio)
-  agentthumbs serve --relay <wss url> [--name n] [--approval relay|dialog|off]
+  agentthumbs login [--server url] [--name n] [--no-open]
+                                                        Sign in to a hosted relay (default ${DEFAULT_SERVER})
+  agentthumbs logout                                    Revoke and forget the saved relay token
+  agentthumbs whoami                                    Show the saved relay login
+  agentthumbs serve [--relay <wss url> --token t] [--name n] [--approval relay|dialog|off] [--no-ios]
                                                         Share this computer's phones with a relay
+                                                        (uses the saved login when no relay is given;
+                                                        on macOS also starts WebDriverAgent for iPhones)
+  agentthumbs service <install|uninstall|status> [--name n] [--team t] [--no-ios]
+                                                        Run serve in the background at login (launchd / systemd)
   agentthumbs relay [--port 8787]                       Run a relay: connectors on /connect, MCP on /mcp
   agentthumbs devices                                   List connected phones
   agentthumbs observe [--out file]                      Screenshot + numbered elements
@@ -47,6 +63,9 @@ Options:
   --udid <u>      Set up only this iPhone (or AGENTTHUMBS_WDA_UDID)
   --yes           Skip approval prompts (publish-like taps go through)
   --token <t>     Relay token for serve/relay (or AGENTTHUMBS_RELAY_TOKEN)
+  --server <url>  Server to log in to (default ${DEFAULT_SERVER})
+  --no-open       Do not open the browser during login
+  --no-ios        serve: don't build and start WebDriverAgent on connected iPhones
 
 Coordinates are pixels in the last observation's screenshot (${HOME}/last.jpg).`;
 
@@ -68,6 +87,9 @@ async function main(): Promise<void> {
       team: { type: "string" },
       udid: { type: "string" },
       port: { type: "string" },
+      server: { type: "string" },
+      "no-open": { type: "boolean", default: false },
+      "no-ios": { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -86,18 +108,102 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (command === "login") {
+    try {
+      const { credentials, path } = await login({
+        home: HOME,
+        ...(values.server ? { server: values.server } : {}),
+        ...(values.name ? { name: values.name } : {}),
+        onCode: (authorization, discovery) => {
+          const url = authorization.verification_uri_complete ?? authorization.verification_uri;
+          console.error(`Confirm this computer in your browser${discovery.name ? ` (${discovery.name})` : ""}:\n`);
+          console.error(`  ${url}`);
+          console.error(`  Code: ${authorization.user_code}\n`);
+          if (!values["no-open"] && process.stdout.isTTY) void openBrowser(url);
+          console.error("Waiting for confirmation…");
+        },
+      });
+      console.error(
+        `Logged in${credentials.account ? ` as ${credentials.account}` : ""}. Token saved to ${path}.\n` +
+          "Run `agentthumbs serve` to share this computer's phones, or `agentthumbs service install` to keep it running.",
+      );
+    } catch (error) {
+      if (error instanceof LoginError) fail(error.message);
+      throw error;
+    }
+    return;
+  }
+
+  if (command === "logout") {
+    const { removed, revoked } = await logout(HOME);
+    if (!removed) console.error("Not logged in.");
+    else console.error(revoked ? "Logged out and revoked the token." : "Logged out. The token could not be revoked on the server; revoke it in the dashboard.");
+    return;
+  }
+
+  if (command === "whoami") {
+    const credentials = readCredentials(HOME);
+    if (!credentials) fail("Not logged in. Run `agentthumbs login`.");
+    console.log(`server\t${credentials.serverName ? `${credentials.serverName} ` : ""}${credentials.server}`);
+    if (credentials.account) console.log(`account\t${credentials.account}`);
+    console.log(`relay\t${credentials.relay}`);
+    if (credentials.name) console.log(`name\t${credentials.name}`);
+    console.log(`since\t${credentials.savedAt}`);
+    return;
+  }
+
+  if (command === "service") {
+    await runServiceCommand(args[0], {
+      name: values.name,
+      approval: values.approval,
+      team: values.team,
+      noIos: values["no-ios"],
+    });
+    return;
+  }
+
   if (command === "serve") {
-    const relayUrl = values.relay ?? process.env.AGENTTHUMBS_RELAY_URL;
-    const token = values.token ?? process.env.AGENTTHUMBS_RELAY_TOKEN;
-    if (!relayUrl || !token) fail("serve needs --relay <wss url> and --token (or AGENTTHUMBS_RELAY_URL / _TOKEN).");
+    const saved = readCredentials(HOME);
+    const flagRelay = values.relay ?? process.env.AGENTTHUMBS_RELAY_URL;
+    const flagToken = values.token ?? process.env.AGENTTHUMBS_RELAY_TOKEN;
+    // A relay given on the command line never gets the saved token: it was issued for another server.
+    const relayUrl = flagRelay ?? saved?.relay;
+    const token = flagToken ?? (flagRelay ? undefined : saved?.token);
+    if (!relayUrl || !token) {
+      fail(
+        flagRelay
+          ? "serve needs --token (or AGENTTHUMBS_RELAY_TOKEN) for that relay."
+          : "Not logged in. Run `agentthumbs login`, or pass --relay <wss url> and --token (or AGENTTHUMBS_RELAY_URL / _TOKEN).",
+      );
+    }
     const approval = (values.approval ?? "relay") as ConnectorApproval;
     if (!["relay", "dialog", "off"].includes(approval)) fail(`Unknown approval mode "${approval}".`);
-    const connector = new Connector({ relayUrl, token, approval, ...(values.name ? { name: values.name } : {}) });
+    const name = values.name ?? (flagRelay ? undefined : saved?.name);
+    // Like Appeeky Desktop: on a Mac, build and start WebDriverAgent on connected iPhones, so
+    // `ios setup` need not run in another terminal. Needs Xcode and a signing team; without
+    // them iPhones report why in `devices` and Android keeps working.
+    const ios = process.platform === "darwin" && !values["no-ios"];
+    const team = values.team ?? process.env.AGENTTHUMBS_IOS_TEAM;
+    const connector = new Connector({
+      relayUrl,
+      token,
+      approval,
+      ...(name ? { name } : {}),
+      ...(ios
+        ? { wda: { autoStart: true, ...(team ? { team } : {}), onLog: (line: string) => console.error(`[ios] ${line}`) } }
+        : {}),
+    });
     connector.on("status", (status: ConnectorStatus) => {
       if (status.state === "connected") console.error(`Connected to ${relayUrl}`);
       else if (status.state === "disconnected")
         console.error(`Disconnected (${status.reason}). Retrying in ${Math.round(status.retryInMs / 1000)}s.`);
     });
+    for (const signal of ["SIGINT", "SIGTERM"] as const) {
+      process.on(signal, () => {
+        connector.stop();
+        process.exit(0);
+      });
+    }
     connector.start();
     await new Promise<never>(() => undefined);
   }
@@ -214,6 +320,53 @@ async function runIosCommand(sub: string | undefined, team: string | undefined, 
     await new Promise<never>(() => undefined);
   }
   fail("Usage: agentthumbs ios <teams|devices|setup> [--team <id|name>] [--udid <udid>]");
+}
+
+async function runServiceCommand(
+  sub: string | undefined,
+  { name, approval, team, noIos }: { name?: string; approval?: string; team?: string; noIos: boolean },
+): Promise<void> {
+  if (sub === "install") {
+    if (!readCredentials(HOME)) fail("Run `agentthumbs login` first: the service uses the saved login.");
+    if (approval && !["relay", "dialog", "off"].includes(approval)) fail(`Unknown approval mode "${approval}".`);
+    const cli = currentCli();
+    if (cli.ephemeral) {
+      fail("Install agentthumbs first so the service has a stable path: npm install -g @appeeky/agentthumbs");
+    }
+    const paths = await installService({
+      node: cli.node,
+      bin: cli.bin,
+      args: [
+        ...(name ? ["--name", name] : []),
+        ...(approval ? ["--approval", approval] : []),
+        ...(team ? ["--team", team] : []),
+        ...(noIos ? ["--no-ios"] : []),
+      ],
+      home: HOME,
+      path: servicePath(),
+      ...(process.env.AGENTTHUMBS_HOME ? { agentthumbsHome: process.env.AGENTTHUMBS_HOME } : {}),
+    });
+    console.error(`Installed and started. Definition: ${paths.definition}\nLogs: ${paths.log}`);
+    if (process.platform === "linux") {
+      console.error("To keep it running while you are logged out: loginctl enable-linger $USER");
+    }
+    return;
+  }
+  if (sub === "uninstall") {
+    console.error((await uninstallService(HOME)) ? "Stopped and removed the service." : "The service was not installed.");
+    return;
+  }
+  if (sub === "status") {
+    const status = await serviceStatus(HOME);
+    console.log(`installed\t${status.installed ? "yes" : "no"}`);
+    console.log(`running\t${status.running ? "yes" : "no"}`);
+    if (status.installed) {
+      console.log(`definition\t${status.paths.definition}`);
+      console.log(`logs\t${status.paths.log}`);
+    }
+    return;
+  }
+  fail("Usage: agentthumbs service <install|uninstall|status> [--name n] [--approval relay|dialog|off] [--team t] [--no-ios]");
 }
 
 function target(arg: string | undefined): Target {

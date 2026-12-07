@@ -29,6 +29,11 @@ export interface ConnectorInfo {
   devices: WireDevice[];
   problems: string[];
   connectedAt: string;
+  /**
+   * Which credential this connector joined with, when `authenticate` returned
+   * one (for example the id of a token), so a relay can disconnect it later.
+   */
+  credential?: string;
 }
 
 export interface InvokeOptions {
@@ -52,14 +57,34 @@ interface PendingInvocation {
   onApproval?: InvokeOptions["onApproval"];
 }
 
+/** What `authenticate` may return for an accepted connector. */
+export type RelayIdentity = string | { tenant: string; credential?: string };
+
 export interface RelayHubOptions {
   /**
    * Decides whether a connector may join and whose it is. Receives the bearer
-   * token without the prefix; returns a tenant id, or null to refuse.
+   * token without the prefix; returns a tenant id, or null to refuse. Return
+   * `{ tenant, credential }` to remember which credential the connector used,
+   * so `disconnect` can drop it when that credential is revoked.
    */
-  authenticate: (token: string, request: IncomingMessage) => string | null | Promise<string | null>;
+  authenticate: (
+    token: string,
+    request: IncomingMessage,
+  ) => RelayIdentity | null | Promise<RelayIdentity | null>;
   pingIntervalMs?: number;
+  /**
+   * What `devices` reports when a tenant has no connector online. Defaults to
+   * telling the user to run `agentthumbs serve`; a hosted relay can point to
+   * its own setup instead.
+   */
+  noConnectorHint?: string;
 }
+
+/** Close code sent to a connector that `disconnect` removed. */
+export const CLOSE_DISCONNECTED = 4001;
+
+const DEFAULT_NO_CONNECTOR_HINT =
+  "No connector is online. Run `agentthumbs serve` on the computer the phones are plugged into.";
 
 export const DEFAULT_TENANT = "default";
 
@@ -84,13 +109,36 @@ export class RelayHub extends EventEmitter {
 
   async handleUpgrade(request: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> {
     const token = bearer(request);
-    const tenant = token ? await this.options.authenticate(token, request) : null;
-    if (!tenant) {
+    let identity: RelayIdentity | null = null;
+    try {
+      identity = token ? await this.options.authenticate(token, request) : null;
+    } catch {
+      identity = null;
+    }
+    const tenant = typeof identity === "string" ? identity : identity?.tenant;
+    if (!identity || !tenant) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
     }
-    this.wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, tenant));
+    const credential = typeof identity === "string" ? undefined : identity.credential;
+    this.wss.handleUpgrade(request, socket, head, (ws) => this.accept(ws, tenant, credential));
+  }
+
+  /**
+   * Closes every live connector the filter matches, for example all that
+   * joined with a credential that was just revoked. Their pending invocations
+   * fail. Returns how many were closed.
+   */
+  disconnect(filter: (connector: ConnectorInfo) => boolean, reason = "disconnected by the relay"): number {
+    let closed = 0;
+    for (const connector of [...this.live.values()]) {
+      const { socket, alive: _alive, ...info } = connector;
+      if (!filter(info)) continue;
+      socket.close(CLOSE_DISCONNECTED, reason.slice(0, 120));
+      closed++;
+    }
+    return closed;
   }
 
   connectors(tenant = DEFAULT_TENANT): ConnectorInfo[] {
@@ -113,7 +161,7 @@ export class RelayHub extends EventEmitter {
       const devices = connectors.flatMap((c) => c.devices);
       const problems =
         connectors.length === 0
-          ? ["No connector is online. Run `agentthumbs serve` on the computer the phones are plugged into."]
+          ? [this.options.noConnectorHint ?? DEFAULT_NO_CONNECTOR_HINT]
           : connectors.flatMap((c) => c.problems.map((p) => `${c.name}: ${p}`));
       return { kind: "devices", devices, problems: devices.length === 0 ? problems : [] };
     }
@@ -147,7 +195,7 @@ export class RelayHub extends EventEmitter {
     return [...this.live.values()].filter((c) => c.tenant === tenant);
   }
 
-  private accept(socket: WebSocket, tenant: string): void {
+  private accept(socket: WebSocket, tenant: string, credential?: string): void {
     const id = randomUUID();
     let connector: LiveConnector | undefined;
 
@@ -168,6 +216,7 @@ export class RelayHub extends EventEmitter {
           devices: [],
           problems: message.problems,
           connectedAt: new Date().toISOString(),
+          ...(credential ? { credential } : {}),
           socket,
           alive: true,
         };

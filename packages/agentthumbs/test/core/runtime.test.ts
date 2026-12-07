@@ -152,3 +152,13 @@ describe("settling after an action", () => {
     expect(Date.now() - started).toBeLessThan(300);
   });
 });
+
+describe("AgentThumbs.stop", () => {
+  it("stops providers that started helpers and skips the rest", () => {
+    let stopped = 0;
+    const withStop = { name: "wda", discover: async () => [], stop: () => void stopped++ };
+    const withoutStop = { name: "adb", discover: async () => [] };
+    new AgentThumbs({ providers: [withStop, withoutStop] }).stop();
+    expect(stopped).toBe(1);
+  });
+});

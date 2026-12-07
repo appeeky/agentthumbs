@@ -127,7 +127,15 @@ Or copy the folders you want from [`skills/`](skills) into your agent's skills d
 
 ## Remote
 
-Run the agent in the cloud and keep the phones on your desk: `agentthumbs serve` connects this computer's phones to a relay, and `agentthumbs relay` is a small self-hostable relay that serves MCP over HTTP. See [Remote phones](docs/guides/remote.mdx), and [Device farms](docs/guides/device-farm.mdx) for many phones on your own servers.
+Run the agent in the cloud and keep the phones on your desk: `agentthumbs serve` connects this computer's phones to a relay, and `agentthumbs relay` is a small self-hostable relay that serves MCP over HTTP.
+
+With a hosted relay there is nothing to copy: sign in once in the browser, then keep the connector running in the background.
+
+```bash
+agentthumbs login              # default server: Appeeky; --server <url> for another
+agentthumbs service install    # launchd on macOS, systemd on Linux
+```
+ See [Remote phones](docs/guides/remote.mdx), and [Device farms](docs/guides/device-farm.mdx) for many phones on your own servers.
 
 ## CLI
 

@@ -22,8 +22,18 @@ afterEach(() => {
   server?.close();
 });
 
-async function relay(): Promise<string> {
-  hub = new RelayHub({ authenticate: (token) => (token.startsWith("user-") ? token.slice(5) : null) });
+async function relay(options: { noConnectorHint?: string } = {}): Promise<string> {
+  hub = new RelayHub({
+    ...options,
+    // "user-alice" joins as alice; "key-alice-k1" joins as alice with credential k1.
+    authenticate: (token) => {
+      if (token.startsWith("user-")) return token.slice(5);
+      const key = /^key-([a-z]+)-(\w+)$/.exec(token);
+      if (key) return { tenant: key[1]!, credential: key[2]! };
+      if (token === "throws") throw new Error("lookup failed");
+      return null;
+    },
+  });
   server = createServer();
   server.on("upgrade", (req, socket, head) => void hub!.handleUpgrade(req, socket, head));
   await new Promise<void>((resolve) => server!.listen(0, "127.0.0.1", resolve));
@@ -104,5 +114,36 @@ describe("RelayHub tenants", () => {
     await connector(url, "user-alice", "mac", [phone("adb:1")]);
     await connector(url, "user-alice", "mac", [phone("adb:2")]);
     expect(hub!.connectors("alice").map((c) => c.name).sort()).toEqual(["mac", "mac-2"]);
+  });
+});
+
+describe("RelayHub credentials", () => {
+  it("refuses a connector when authenticate throws", async () => {
+    const url = await relay();
+    await expect(connector(url, "throws", "x", [])).rejects.toThrow("HTTP 401");
+  });
+
+  it("remembers the credential and disconnects only the matching connectors", async () => {
+    const url = await relay();
+    const k1 = await connector(url, "key-alice-k1", "desk", [phone("adb:1")]);
+    await connector(url, "key-alice-k2", "mini", [phone("adb:2")]);
+    await connector(url, "user-alice", "laptop", [phone("adb:3")]);
+
+    expect(hub!.connectors("alice").map((c) => [c.name, c.credential]).sort()).toEqual([
+      ["desk", "k1"],
+      ["laptop", undefined],
+      ["mini", "k2"],
+    ]);
+
+    const closed = new Promise<number>((resolve) => k1.on("close", (code) => resolve(code)));
+    expect(hub!.disconnect((c) => c.credential === "k1", "token revoked")).toBe(1);
+    expect(await closed).toBe(4001);
+    await expect.poll(() => hub!.connectors("alice").map((c) => c.name).sort()).toEqual(["laptop", "mini"]);
+  });
+
+  it("reports the configured hint when a tenant has no connector", async () => {
+    await relay({ noConnectorHint: "Open the desktop app." });
+    const result = await hub!.invoke({ method: "devices" }, { tenant: "nobody" });
+    expect(result).toEqual({ kind: "devices", devices: [], problems: ["Open the desktop app."] });
   });
 });

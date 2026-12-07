@@ -135,6 +135,11 @@ export class AgentThumbs {
     return [...this.sessions.values()].map((s) => s.info);
   }
 
+  /** Stops what the providers started, for example auto-started WebDriverAgents. */
+  stop(): void {
+    for (const provider of this.options.providers) provider.stop?.();
+  }
+
   /** Setup problems reported by providers, for when a device is missing. */
   async diagnose(): Promise<string[]> {
     const results = await Promise.all(this.options.providers.map((p) => p.diagnose?.() ?? []));
