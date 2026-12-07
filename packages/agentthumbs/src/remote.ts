@@ -16,6 +16,7 @@ export {
   type ToolHost,
 } from "./tools.js";
 export {
+  CLOSE_DISCONNECTED,
   DEFAULT_TENANT,
   RelayHub,
   runRelay,
@@ -23,5 +24,6 @@ export {
   type ConnectorInfo,
   type InvokeOptions,
   type RelayHubOptions,
+  type RelayIdentity,
   type RelayServerOptions,
 } from "./relay.js";
