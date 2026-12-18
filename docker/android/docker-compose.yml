@@ -1,0 +1,31 @@
+# Two headless Android emulators shared with a relay through agentthumbs.
+# Linux host with KVM only. Start with:
+#   AGENTTHUMBS_TOKEN=... docker compose -f docker/android/docker-compose.yml up -d
+services:
+  phones:
+    image: ghcr.io/appeeky/agentthumbs-android:latest
+    # Or build this checkout:
+    # build: { context: ../.., dockerfile: docker/android/Dockerfile }
+    devices:
+      - /dev/kvm
+    environment:
+      # Accepting the Android SDK License (https://developer.android.com/studio/terms)
+      # lets the container download an Android system image on first start.
+      ACCEPT_ANDROID_SDK_LICENSE: "yes"
+      EMULATORS: "2"
+      API_LEVEL: "34"
+      AGENTTHUMBS_NAME: farm-1
+      # A connector token for the hosted relay (Appeeky by default), passed from the shell.
+      AGENTTHUMBS_TOKEN: ${AGENTTHUMBS_TOKEN:?set AGENTTHUMBS_TOKEN}
+      # Or your own relay:
+      # AGENTTHUMBS_RELAY_URL: wss://relay.example.com/connect
+      # AGENTTHUMBS_RELAY_TOKEN: ${AGENTTHUMBS_RELAY_TOKEN}
+    volumes:
+      - android-sdk:/opt/android-sdk-data
+    # Each emulator wants about 2 GB of RAM and two CPU cores.
+    shm_size: 1g
+    restart: unless-stopped
+    stop_grace_period: 60s
+
+volumes:
+  android-sdk:

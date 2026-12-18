@@ -23,7 +23,7 @@ import {
   serviceStatus,
   uninstallService,
 } from "./daemon.js";
-import { DEFAULT_SERVER, login, LoginError, logout, openBrowser, readCredentials } from "./login.js";
+import { DEFAULT_SERVER, discover, login, LoginError, logout, normalizeServer, openBrowser, readCredentials } from "./login.js";
 import { runMcpServer, type ApprovalMode } from "./mcp.js";
 import { createAgentThumbs, HOME } from "./setup.js";
 
@@ -35,11 +35,11 @@ Usage:
                                                         Sign in to a hosted relay (default ${DEFAULT_SERVER})
   agentthumbs logout                                    Revoke and forget the saved relay token
   agentthumbs whoami                                    Show the saved relay login
-  agentthumbs serve [--relay <wss url> --token t] [--name n] [--approval relay|dialog|off] [--no-ios]
+  agentthumbs serve [--relay <wss url> --token t] [--name n] [--approval relay|dialog|off] [--no-ios] [--no-prepare]
                                                         Share this computer's phones with a relay
-                                                        (uses the saved login when no relay is given;
-                                                        on macOS also starts WebDriverAgent for iPhones)
-  agentthumbs service <install|uninstall|status> [--name n] [--team t] [--no-ios]
+                                                        (uses AGENTTHUMBS_TOKEN or the saved login when no
+                                                        relay is given; on macOS also starts WebDriverAgent)
+  agentthumbs service <install|uninstall|status> [--name n] [--team t] [--no-ios] [--no-prepare]
                                                         Run serve in the background at login (launchd / systemd)
   agentthumbs relay [--port 8787]                       Run a relay: connectors on /connect, MCP on /mcp
   agentthumbs devices                                   List connected phones
@@ -66,6 +66,8 @@ Options:
   --server <url>  Server to log in to (default ${DEFAULT_SERVER})
   --no-open       Do not open the browser during login
   --no-ios        serve: don't build and start WebDriverAgent on connected iPhones
+  --no-prepare    serve: refuse the relay's prepare requests (settings, app installs)
+                  (or AGENTTHUMBS_NO_PREPARE=1)
 
 Coordinates are pixels in the last observation's screenshot (${HOME}/last.jpg).`;
 
@@ -90,6 +92,7 @@ async function main(): Promise<void> {
       server: { type: "string" },
       "no-open": { type: "boolean", default: false },
       "no-ios": { type: "boolean", default: false },
+      "no-prepare": { type: "boolean", default: false },
       yes: { type: "boolean", default: false },
       help: { type: "boolean", short: "h", default: false },
     },
@@ -158,24 +161,13 @@ async function main(): Promise<void> {
       approval: values.approval,
       team: values.team,
       noIos: values["no-ios"],
+      noPrepare: values["no-prepare"],
     });
     return;
   }
 
   if (command === "serve") {
-    const saved = readCredentials(HOME);
-    const flagRelay = values.relay ?? process.env.AGENTTHUMBS_RELAY_URL;
-    const flagToken = values.token ?? process.env.AGENTTHUMBS_RELAY_TOKEN;
-    // A relay given on the command line never gets the saved token: it was issued for another server.
-    const relayUrl = flagRelay ?? saved?.relay;
-    const token = flagToken ?? (flagRelay ? undefined : saved?.token);
-    if (!relayUrl || !token) {
-      fail(
-        flagRelay
-          ? "serve needs --token (or AGENTTHUMBS_RELAY_TOKEN) for that relay."
-          : "Not logged in. Run `agentthumbs login`, or pass --relay <wss url> and --token (or AGENTTHUMBS_RELAY_URL / _TOKEN).",
-      );
-    }
+    const { relayUrl, token, saved, flagRelay } = await serveTarget(values);
     const approval = (values.approval ?? "relay") as ConnectorApproval;
     if (!["relay", "dialog", "off"].includes(approval)) fail(`Unknown approval mode "${approval}".`);
     const name = values.name ?? (flagRelay ? undefined : saved?.name);
@@ -184,10 +176,13 @@ async function main(): Promise<void> {
     // them iPhones report why in `devices` and Android keeps working.
     const ios = process.platform === "darwin" && !values["no-ios"];
     const team = values.team ?? process.env.AGENTTHUMBS_IOS_TEAM;
+    const noPrepare = values["no-prepare"] || process.env.AGENTTHUMBS_NO_PREPARE === "1";
     const connector = new Connector({
       relayUrl,
       token,
       approval,
+      prepare: !noPrepare,
+      onLog: (line: string) => console.error(`[prepare] ${line}`),
       ...(name ? { name } : {}),
       ...(ios
         ? { wda: { autoStart: true, ...(team ? { team } : {}), onLog: (line: string) => console.error(`[ios] ${line}`) } }
@@ -324,7 +319,13 @@ async function runIosCommand(sub: string | undefined, team: string | undefined, 
 
 async function runServiceCommand(
   sub: string | undefined,
-  { name, approval, team, noIos }: { name?: string; approval?: string; team?: string; noIos: boolean },
+  {
+    name,
+    approval,
+    team,
+    noIos,
+    noPrepare,
+  }: { name?: string; approval?: string; team?: string; noIos: boolean; noPrepare: boolean },
 ): Promise<void> {
   if (sub === "install") {
     if (!readCredentials(HOME)) fail("Run `agentthumbs login` first: the service uses the saved login.");
@@ -341,6 +342,7 @@ async function runServiceCommand(
         ...(approval ? ["--approval", approval] : []),
         ...(team ? ["--team", team] : []),
         ...(noIos ? ["--no-ios"] : []),
+        ...(noPrepare ? ["--no-prepare"] : []),
       ],
       home: HOME,
       path: servicePath(),
@@ -366,7 +368,43 @@ async function runServiceCommand(
     }
     return;
   }
-  fail("Usage: agentthumbs service <install|uninstall|status> [--name n] [--approval relay|dialog|off] [--team t] [--no-ios]");
+  fail("Usage: agentthumbs service <install|uninstall|status> [--name n] [--approval relay|dialog|off] [--team t] [--no-ios] [--no-prepare]");
+}
+
+/**
+ * Where serve connects, in order: --relay/--token (or AGENTTHUMBS_RELAY_URL
+ * and AGENTTHUMBS_RELAY_TOKEN); AGENTTHUMBS_TOKEN, a connector token for a
+ * hosted server (AGENTTHUMBS_SERVER, default the Appeeky API) whose relay is
+ * looked up, for containers and CI where nobody can run `login`; then the
+ * login saved by `agentthumbs login`.
+ */
+async function serveTarget(values: { relay?: string; token?: string }) {
+  const saved = readCredentials(HOME);
+  const flagRelay = values.relay ?? process.env.AGENTTHUMBS_RELAY_URL;
+  const flagToken = values.token ?? process.env.AGENTTHUMBS_RELAY_TOKEN;
+  if (flagRelay) {
+    // A relay given on the command line never gets the saved token: it was issued for another server.
+    if (!flagToken) fail("serve needs --token (or AGENTTHUMBS_RELAY_TOKEN) for that relay.");
+    return { relayUrl: flagRelay, token: flagToken, saved, flagRelay };
+  }
+  const hostedToken = process.env.AGENTTHUMBS_TOKEN;
+  if (!flagToken && hostedToken) {
+    const server = normalizeServer(process.env.AGENTTHUMBS_SERVER ?? DEFAULT_SERVER);
+    try {
+      const { relay } = await discover(server);
+      return { relayUrl: relay, token: hostedToken, saved: undefined, flagRelay: relay };
+    } catch (error) {
+      fail(`Could not find the relay of ${server}: ${(error as Error).message}`);
+    }
+  }
+  const relayUrl = saved?.relay;
+  const token = flagToken ?? saved?.token;
+  if (!relayUrl || !token) {
+    fail(
+      "Not logged in. Run `agentthumbs login`, set AGENTTHUMBS_TOKEN, or pass --relay <wss url> and --token (or AGENTTHUMBS_RELAY_URL / _TOKEN).",
+    );
+  }
+  return { relayUrl, token, saved, flagRelay: undefined };
 }
 
 function target(arg: string | undefined): Target {

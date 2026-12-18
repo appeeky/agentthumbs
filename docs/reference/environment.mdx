@@ -8,6 +8,9 @@ description: Every variable agentthumbs reads.
 | `AGENTTHUMBS_HOME` | everything | Where logs, CLI state and the WebDriverAgent build live. Default `~/.agentthumbs` |
 | `AGENTTHUMBS_RELAY_TOKEN` | `serve`, `relay` | The shared bearer token, in place of `--token` |
 | `AGENTTHUMBS_RELAY_URL` | `serve` | The relay's WebSocket URL, in place of `--relay` |
+| `AGENTTHUMBS_TOKEN` | `serve` | A connector token for a hosted server, for containers and CI where nobody can run `login`. `serve` looks up the server's relay |
+| `AGENTTHUMBS_SERVER` | `serve` | The hosted server `AGENTTHUMBS_TOKEN` belongs to. Default `https://api.appeeky.com` |
+| `AGENTTHUMBS_NO_PREPARE` | `serve` | `1` refuses `prepare` requests, like `--no-prepare` |
 | `PORT` | `relay` | The port, in place of `--port` |
 | `AGENTTHUMBS_IOS_TEAM` | iOS setup | Apple signing team id or name, in place of `--team` |
 | `AGENTTHUMBS_WDA_AUTOSTART` | `mcp`, `serve`, library | `1` builds and starts WebDriverAgent on a connected iPhone when none is reachable |

@@ -7,6 +7,15 @@ export * from "./protocol.js";
 export { errorCode, fromWireError, InvocationError, toWireError } from "./errors.js";
 export { canElicit, elicitApproval } from "./elicit.js";
 export {
+  downloadPackage,
+  MAX_PACKAGE_BYTES,
+  normalizeLocale,
+  validatePrepare,
+  type DownloadOptions,
+  type PrepareInvocation,
+  type PreparePlan,
+} from "./prepare.js";
+export {
   INSTRUCTIONS,
   registerPhoneTools,
   toToolResult,

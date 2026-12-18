@@ -1,0 +1,9 @@
+# Context is the repository root; only what the build needs.
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+docs
+skills
+packages/agentthumbs/native
+packages/agentthumbs/test

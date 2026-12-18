@@ -10,11 +10,33 @@ import type {
   DriverProvider,
   Key,
   Point,
+  PrepareReport,
+  PrepareSettings,
   UiElement,
 } from "../../core/index.js";
+import { requestedSettings } from "../../core/index.js";
 import { parseWdaSource, type WdaNode } from "./source.js";
 import { discoverIosDevices, findSigningTeams, NoSigningTeamError, pickTeam } from "./ios-setup.js";
 import { WdaRunner } from "./wda-runner.js";
+import {
+  defaultRun,
+  DIAGNOSTIC_REPORTS,
+  prepareIphone,
+  prepareSimulator,
+  Simctl,
+  SimulatorWdaStarter,
+  simulatorCrashes,
+  type Run,
+  type WdaStarter,
+} from "./simulator.js";
+
+/** How a WdaDriver reaches simctl and the Mac's crash reports; tests pass fakes. */
+export interface WdaHostOptions {
+  run?: Run;
+  /** Restarts WebDriverAgent after a Simulator reboots for a language change. */
+  wda?: WdaStarter;
+  crashDir?: string;
+}
 
 /** Attributes that are slow to compute and not needed for targeting. */
 const EXCLUDED_ATTRIBUTES = "accessible,frame,nativeFrame,traits,customActions,minValue,maxValue";
@@ -124,8 +146,46 @@ export class WdaDriver implements DeviceDriver {
     private readonly udid: string | undefined,
     /** Visibility costs ~3 s per tree on a real device but hides elements covered by sheets and overlays. */
     private readonly checkVisibility: boolean,
+    private readonly host: WdaHostOptions = {},
   ) {
     this.pixelsPerPoint = screenScale;
+  }
+
+  private simulator: boolean | undefined;
+
+  /** Whether this device is a booted Simulator on this Mac (decided once). */
+  private async isSimulator(): Promise<boolean> {
+    if (this.simulator === undefined) {
+      this.simulator = this.udid ? await new Simctl(this.udid, this.host.run ?? defaultRun).isBootedSimulator().catch(() => false) : false;
+    }
+    return this.simulator;
+  }
+
+  /**
+   * On a Simulator: language, text size, appearance, a fresh install and
+   * cleared data through simctl. On a physical iPhone: the appearance through
+   * WebDriverAgent; everything else is skipped with the reason.
+   */
+  async prepare(settings: PrepareSettings, log: (line: string) => void = () => undefined): Promise<PrepareReport> {
+    if (!this.udid) {
+      const reason = "the device's UDID is unknown (set AGENTTHUMBS_WDA_UDID)";
+      return { applied: [], skipped: requestedSettings(settings).map((setting) => ({ setting, reason })) };
+    }
+    if (await this.isSimulator()) {
+      return prepareSimulator(new Simctl(this.udid, this.host.run ?? defaultRun), settings, log, {
+        wdaUrl: this.client.baseUrl,
+        ...(this.host.wda ? { wda: this.host.wda } : {}),
+        ...(this.host.run ? { run: this.host.run } : {}),
+      });
+    }
+    return prepareIphone(settings, async (theme) => {
+      await this.client.post("/wda/device/appearance", { name: theme });
+    });
+  }
+
+  async crashes(appId: string, since: Date): Promise<string[]> {
+    if (!(await this.isSimulator())) throw new Error("Crash reports of a physical iPhone cannot be read here; only a Simulator's.");
+    return simulatorCrashes(appId, since, this.host.crashDir ?? DIAGNOSTIC_REPORTS);
   }
 
   async screenshot(): Promise<Buffer> {
@@ -279,6 +339,8 @@ export class WdaProvider implements DriverProvider {
   private external: boolean | undefined;
   private starting: Promise<void> | undefined;
   private lastScan = 0;
+  /** Restarts WebDriverAgent on Simulators that prepare reboots. */
+  private readonly simulatorWda = new SimulatorWdaStarter();
 
   constructor(options: WdaProviderOptions = {}) {
     this.autoStartPort = options.autoStartPort ?? 8100;
@@ -322,6 +384,7 @@ export class WdaProvider implements DriverProvider {
   stop(): void {
     for (const device of this.managed.values()) device.runner.stop();
     this.managed.clear();
+    this.simulatorWda.stop();
     this.starting = undefined;
     this.lastScan = 0;
   }
@@ -430,6 +493,7 @@ export class WdaProvider implements DriverProvider {
       scale,
       managed?.udid ?? this.udid,
       this.checkVisibility,
+      { wda: this.simulatorWda },
     );
     this.drivers.set(url, driver);
     return driver;

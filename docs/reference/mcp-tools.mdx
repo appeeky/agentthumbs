@@ -72,6 +72,28 @@ example when posting. Pass one of:
 
 Android puts the file in `Pictures/agentthumbs` and triggers a media scan.
 
+## prepare
+
+Puts a test phone in a known state before a test run. Every argument is
+optional; settings the phone cannot take are listed as skipped with the reason.
+
+| Argument | |
+| --- | --- |
+| `locale` | BCP 47 tag, such as `es-MX` |
+| `font_scale` | 0.85–2.0, 1.0 is the default |
+| `theme` | `light` or `dark` |
+| `network` | `normal`, `slow`, `flaky` or `offline`; Android emulators only |
+| `install_url`, `install_sha256` | An https URL of an APK or a zipped Simulator `.app`, and its sha256 |
+| `app_id`, `clear_data` | The app to clear before the run |
+
+See [the protocol](/reference/protocol#prepare-and-crashes) for what each
+platform supports. A computer that runs `serve --no-prepare` refuses it.
+
+## crashes
+
+Lists crashes of `app_id` since `since` (an ISO time), one line each. Android
+devices and iOS Simulators.
+
 ## Errors
 
 A failed call returns `isError: true` with text that starts with the error

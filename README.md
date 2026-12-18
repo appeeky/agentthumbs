@@ -86,6 +86,8 @@ The agent works in a loop: look, act, look again.
 | `key` | `home`, `back`, `enter`, `delete`, `app_switch`, `volume_up`, `volume_down`, `lock`; which ones work depends on the driver |
 | `open_app`, `list_apps` | Launch apps by package name or bundle id |
 | `push_media` | Copy an image or video into the phone's gallery, from a path or a URL |
+| `prepare` | Put a test phone in a known state: language, text size, theme, network, an app installed from a URL, cleared app data |
+| `crashes` | An app's crashes since a time (Android, iOS Simulator) |
 
 Coordinates are pixels in the screenshot the agent received. agentthumbs scales them to the device.
 
@@ -136,6 +138,50 @@ agentthumbs login              # default server: Appeeky; --server <url> for ano
 agentthumbs service install    # launchd on macOS, systemd on Linux
 ```
  See [Remote phones](docs/guides/remote.mdx), and [Device farms](docs/guides/device-farm.mdx) for many phones on your own servers.
+
+## Preparing test devices
+
+Test runners need each run to start from a known state. The `prepare` method (protocol, MCP tool and `DeviceSession.prepare()`) does that on the phone's own computer:
+
+```ts
+{ method: "prepare"; device?: string;
+  locale?: string;            // BCP 47, e.g. "es-MX"
+  fontScale?: number;         // 0.85..2.0
+  theme?: "light" | "dark";
+  network?: "normal" | "slow" | "flaky" | "offline";
+  install?: { url: string; sha256?: string };   // APK, or a zipped Simulator .app
+  appId?: string; clearData?: boolean }
+→ { kind: "prepared"; applied: string[]; skipped: Array<{ setting: string; reason: string }> }
+
+{ method: "crashes"; device?: string; appId: string; since: string /* ISO time */ }
+→ { kind: "crashes"; crashes: string[] }
+```
+
+A setting the device cannot take is listed in `skipped` with the reason, and the rest still apply. Only a bad request fails: an invalid locale, a non-https URL, a sha256 mismatch.
+
+| | Android emulator | Android phone | iOS Simulator | iPhone (WebDriverAgent) |
+| - | - | - | - | - |
+| `locale` | yes, restarts the Android runtime | only with root (userdebug builds) | yes, reboots the Simulator when WebDriverAgent runs on this Mac | skipped |
+| `fontScale` | yes | yes | nearest iOS text size | skipped |
+| `theme` | yes | yes | yes | yes |
+| `network` | yes (`offline` is airplane mode) | skipped | `normal` only | skipped |
+| `install` | APK | APK | zipped `.app` | skipped |
+| `clearData` | yes | yes | yes, and permission answers | skipped |
+
+Downloads are https only, at most 500 MB, checked against `sha256` when given, and deleted after the install. `crashes` reads Android's crash log buffer or the Simulator's crash reports on the Mac.
+
+`prepare` changes settings and installs apps without asking a human: it is meant for test devices, and the approval gate is for taps that reach the outside world. A connector that shares personal phones can refuse it with `agentthumbs serve --no-prepare` (or `AGENTTHUMBS_NO_PREPARE=1`); callers then get a `METHOD_DISABLED` error. In code, pass `{ prepare: false }` to `LocalPhoneService` or `Connector`.
+
+## Android emulators in Docker
+
+[`docker/android`](docker/android) builds `ghcr.io/appeeky/agentthumbs-android`: headless Android emulators plus `agentthumbs serve`, for Linux servers with KVM. See [its README](docker/android/README.md).
+
+```bash
+docker run --rm --device /dev/kvm \
+  -e ACCEPT_ANDROID_SDK_LICENSE=yes -e EMULATORS=2 -e AGENTTHUMBS_TOKEN \
+  -v android-sdk:/opt/android-sdk-data \
+  ghcr.io/appeeky/agentthumbs-android
+```
 
 ## CLI
 

@@ -104,7 +104,19 @@ Emulators need hardware virtualization: a Linux host with KVM (`/dev/kvm`),
 not a VM without nested virtualization. Plan on 2 to 4 GB of memory and two
 CPU cores per emulator.
 
-Any emulator that exposes adb works. The community image
+The quickest start is this repository's own image,
+[`ghcr.io/appeeky/agentthumbs-android`](https://github.com/appeeky/agentthumbs/tree/main/docker/android):
+it boots `EMULATORS=N` headless emulators and runs `agentthumbs serve` next to
+them in one container, so `prepare` can also shape their network.
+
+```bash
+docker run -d --name phones --device /dev/kvm \
+  -e ACCEPT_ANDROID_SDK_LICENSE=yes -e EMULATORS=2 -e AGENTTHUMBS_TOKEN \
+  -v android-sdk:/opt/android-sdk-data \
+  ghcr.io/appeeky/agentthumbs-android
+```
+
+Any other emulator that exposes adb works too. The community image
 [budtmo/docker-android](https://github.com/budtmo/docker-android) runs the
 Android emulator in Docker and exposes adb on port 5555:
 

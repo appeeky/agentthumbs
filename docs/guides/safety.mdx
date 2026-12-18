@@ -45,6 +45,19 @@ comfortable handing over completely.
   `approveUnlabeledTaps: true` in the [policy](/reference/api#policyconfig)
   to ask before those too, at the cost of more prompts.
 
+## Preparing test devices
+
+[`prepare`](/reference/protocol#prepare-and-crashes) changes a phone's
+language, text size, theme and network, installs an app from an https URL and
+clears app data. It never asks a human: it is for test devices before a test
+run, and the approval gate is for taps that reach the outside world. It counts
+against the rate limits and is written to the action log.
+
+Because a relay's caller can install apps this way, a computer that shares
+personal phones can refuse it: `agentthumbs serve --no-prepare`, or
+`AGENTTHUMBS_NO_PREPARE=1`. Callers then get `METHOD_DISABLED`. In code, pass
+`{ prepare: false }` to `Connector` or `LocalPhoneService`.
+
 ## Rate limits
 
 Each device allows 30 actions a minute and 600 an hour by default, counted
