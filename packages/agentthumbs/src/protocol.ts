@@ -62,17 +62,49 @@ export type Invocation =
   | { method: "open_app"; device?: string; appId: string; observe?: boolean }
   | { method: "list_apps"; device?: string }
   /** `path` on the connector's machine, or `url` for the connector to download. */
-  | { method: "push_media"; device?: string; path?: string; url?: string };
+  | { method: "push_media"; device?: string; path?: string; url?: string }
+  /**
+   * Puts a test device in a known state before a run. Settings the device
+   * cannot take come back in `skipped`; only a bad request fails. The
+   * connector's owner can turn this method off (`serve --no-prepare`).
+   */
+  | {
+      method: "prepare";
+      device?: string;
+      /** BCP 47, for example "es-MX". */
+      locale?: string;
+      /** 0.85 to 2.0. */
+      fontScale?: number;
+      theme?: "light" | "dark";
+      /** Network shaping; Android emulators only. */
+      network?: "normal" | "slow" | "flaky" | "offline";
+      /**
+       * An APK (Android) or a zipped Simulator .app (iOS Simulator) for the
+       * connector to download over https, verify and install.
+       */
+      install?: { url: string; sha256?: string };
+      /** Package name or bundle id that `install` and `clearData` are about. */
+      appId?: string;
+      /** Clear the app's data before a run. */
+      clearData?: boolean;
+    }
+  /** Crashes of an app since an ISO time, one short line each. */
+  | { method: "crashes"; device?: string; appId: string; since: string };
 
 export type InvocationResult =
   | { kind: "devices"; devices: WireDevice[]; problems: string[] }
   | { kind: "observation"; observation: WireObservation }
   | { kind: "done"; action: string }
   | { kind: "apps"; apps: Array<{ id: string; name: string }> }
-  | { kind: "media"; remotePath: string };
+  | { kind: "media"; remotePath: string }
+  | { kind: "prepared"; applied: string[]; skipped: Array<{ setting: string; reason: string }> }
+  | { kind: "crashes"; crashes: string[] };
 
 export interface WireError {
-  /** APPROVAL_DENIED, APPROVAL_UNAVAILABLE, RATE_LIMITED, or absent for other failures. */
+  /**
+   * APPROVAL_DENIED, APPROVAL_UNAVAILABLE, RATE_LIMITED, METHOD_DISABLED (the
+   * connector's owner turned the method off), or absent for other failures.
+   */
   code?: string;
   message: string;
 }

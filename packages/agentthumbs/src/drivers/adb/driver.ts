@@ -7,9 +7,12 @@ import type {
   DriverProvider,
   Key,
   Point,
+  PrepareReport,
+  PrepareSettings,
   UiElement,
 } from "../../core/index.js";
 import { Adb, parseDevices, parseWmSize } from "./adb.js";
+import { androidCrashes, prepareAndroid } from "./prepare.js";
 import { parseUiAutomator } from "./uiautomator.js";
 
 const KEYCODES: Record<Key, number> = {
@@ -137,6 +140,14 @@ export class AdbDriver implements DeviceDriver {
       ])
       .catch(() => undefined);
     return remote;
+  }
+
+  prepare(settings: PrepareSettings, log?: (line: string) => void): Promise<PrepareReport> {
+    return prepareAndroid(this.adb, settings, log);
+  }
+
+  crashes(appId: string, since: Date): Promise<string[]> {
+    return androidCrashes(this.adb, appId, since);
   }
 
   private async typeWithAdbKeyboard(text: string): Promise<void> {

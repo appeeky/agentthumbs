@@ -55,6 +55,14 @@ export interface ConnectorOptions {
    * Ignored with `thumbs`.
    */
   wda?: WdaProviderOptions;
+  /**
+   * Allow the relay's `prepare` invocations (default true): they change device
+   * settings and install apps from https URLs without asking a human. Turn it
+   * off when the phones are personal ones (`serve --no-prepare`).
+   */
+  prepare?: boolean;
+  /** Progress lines from `prepare`, such as installs and language switches. */
+  onLog?: (line: string) => void;
 }
 
 export type ConnectorStatus =
@@ -112,7 +120,10 @@ export class Connector extends EventEmitter {
         ...(options.wda ? { wda: options.wda } : {}),
       });
     this.ownsThumbs = !options.thumbs;
-    this.service = new LocalPhoneService(this.pw);
+    this.service = new LocalPhoneService(this.pw, {
+      prepare: options.prepare ?? true,
+      ...(options.onLog ? { log: options.onLog } : {}),
+    });
   }
 
   /**

@@ -22,9 +22,12 @@ import type {
   ElementSource,
   Key,
   Point,
+  PrepareReport,
+  PrepareSettings,
   Rect,
   UiElement,
 } from "./types.js";
+import { requestedSettings } from "./types.js";
 
 /** Where to act: an element id from the last observation, or x/y in observation image pixels. */
 export type Target = { element: number } | { x: number; y: number };
@@ -338,6 +341,37 @@ export class DeviceSession {
       this.config.limiter.record();
       this.log("push_media", { localPath, remote });
       return remote;
+    });
+  }
+
+  /**
+   * Applies test settings (see PrepareSettings). Counts against the rate limit
+   * but never asks a human: it changes the test device, not the outside world.
+   * Hosts that run requests from others can turn it off (LocalPhoneService).
+   * A driver without prepare skips every setting with a reason.
+   */
+  prepare(settings: PrepareSettings, log?: (line: string) => void): Promise<PrepareReport> {
+    return this.exclusive(async () => {
+      this.config.limiter.check();
+      let report: PrepareReport;
+      if (this.driver.prepare) {
+        report = await this.driver.prepare(settings, log);
+      } else {
+        const reason = `the ${this.driver.info.driver} driver cannot change device settings`;
+        report = { applied: [], skipped: requestedSettings(settings).map((setting) => ({ setting, reason })) };
+      }
+      this.config.limiter.record();
+      if (this.state) this.state.stale = true;
+      this.log("prepare", { applied: report.applied, skipped: report.skipped });
+      return report;
+    });
+  }
+
+  /** Crash summaries of `appId` since `since`. */
+  crashes(appId: string, since: Date): Promise<string[]> {
+    return this.exclusive(async () => {
+      if (!this.driver.crashes) throw new Error(`The ${this.driver.info.driver} driver cannot read crash reports.`);
+      return this.driver.crashes(appId, since);
     });
   }
 

@@ -13,13 +13,30 @@ import {
 } from "./core/index.js";
 import { InvocationError } from "./errors.js";
 import type { Invocation, InvocationResult, WireObservation } from "./protocol.js";
+import { downloadPackage, validatePrepare, type DownloadOptions } from "./prepare.js";
 import type { PhoneService } from "./tools.js";
 
 const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
 
+export interface LocalPhoneServiceOptions {
+  /**
+   * Allow the `prepare` method (default true). It changes device settings and
+   * installs apps from https URLs without asking a human, so a connector that
+   * shares personal phones with others may want it off (`serve --no-prepare`).
+   */
+  prepare?: boolean;
+  /** Download settings for `prepare`'s install; tests pass a fake fetch. */
+  download?: Pick<DownloadOptions, "fetch" | "maxBytes">;
+  /** Progress lines from `prepare` (installing, language switches). */
+  log?: (line: string) => void;
+}
+
 /** Runs invocations on phones attached to this machine. */
 export class LocalPhoneService implements PhoneService {
-  constructor(private readonly pw: AgentThumbs) {}
+  constructor(
+    private readonly pw: AgentThumbs,
+    private readonly options: LocalPhoneServiceOptions = {},
+  ) {}
 
   async invoke(invocation: Invocation): Promise<InvocationResult> {
     if (invocation.method === "devices") {
@@ -59,8 +76,34 @@ export class LocalPhoneService implements PhoneService {
           await cleanup();
         }
       }
+      case "prepare": {
+        if (this.options.prepare === false) {
+          throw new InvocationError("prepare is turned off on this computer (agentthumbs serve --no-prepare).", "METHOD_DISABLED");
+        }
+        const plan = validatePrepare(invocation);
+        const download = plan.install
+          ? await downloadPackage(plan.install.url, { ...this.options.download, ...(plan.install.sha256 ? { sha256: plan.install.sha256 } : {}) })
+          : undefined;
+        try {
+          const report = await session.prepare(
+            { ...plan.settings, ...(download ? { installPath: download.file } : {}) },
+            this.options.log,
+          );
+          return { kind: "prepared", applied: report.applied, skipped: report.skipped };
+        } finally {
+          await download?.cleanup();
+        }
+      }
+      case "crashes": {
+        if (typeof invocation.appId !== "string" || !invocation.appId) throw new InvocationError("crashes needs an appId.");
+        const since = new Date(invocation.since);
+        if (typeof invocation.since !== "string" || Number.isNaN(since.getTime())) {
+          throw new InvocationError(`crashes needs since as an ISO time (got ${String(invocation.since)}).`);
+        }
+        return { kind: "crashes", crashes: await session.crashes(invocation.appId, since) };
+      }
       default:
-        throw new InvocationError(`Unknown method "${(invocation as { method: string }).method}".`);
+        throw new InvocationError(`Unknown method "${(invocation as { method: string }).method}".`, "UNKNOWN_METHOD");
     }
   }
 }

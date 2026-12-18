@@ -40,7 +40,19 @@ type Invocation =
   | { method: "key"; device?: string; key: string; observe?: boolean }
   | { method: "open_app"; device?: string; appId: string; observe?: boolean }
   | { method: "list_apps"; device?: string }
-  | { method: "push_media"; device?: string; path?: string; url?: string };
+  | { method: "push_media"; device?: string; path?: string; url?: string }
+  | {
+      method: "prepare";
+      device?: string;
+      locale?: string; // BCP 47, e.g. "es-MX"
+      fontScale?: number; // 0.85..2.0
+      theme?: "light" | "dark";
+      network?: "normal" | "slow" | "flaky" | "offline";
+      install?: { url: string; sha256?: string }; // APK, or a zipped Simulator .app
+      appId?: string;
+      clearData?: boolean;
+    }
+  | { method: "crashes"; device?: string; appId: string; since: string /* ISO time */ };
 
 type WireTarget = { element: number } | { x: number; y: number };
 ```
@@ -53,7 +65,9 @@ type InvocationResult =
   | { kind: "observation"; observation: WireObservation }
   | { kind: "done"; action: string }
   | { kind: "apps"; apps: Array<{ id: string; name: string }> }
-  | { kind: "media"; remotePath: string };
+  | { kind: "media"; remotePath: string }
+  | { kind: "prepared"; applied: string[]; skipped: Array<{ setting: string; reason: string }> }
+  | { kind: "crashes"; crashes: string[] };
 
 interface WireObservation {
   device: WireDevice;
@@ -67,6 +81,29 @@ interface WireObservation {
 
 An approval request carries the device, the action, the label, the reason and
 the screenshot as base64 (`screenshot`, `screenshotMimeType`).
+
+## prepare and crashes
+
+`prepare` puts a test device in a known state before a run. Each requested
+setting either lands in `applied` (as a readable line, such as `language es-MX`)
+or in `skipped` with a reason, such as a physical iPhone's language. Only a bad
+request fails the invocation: an invalid locale, a `fontScale` outside
+0.85–2.0, an `install.url` that is not https, a malformed or mismatched
+`sha256`, or `clearData` without `appId`.
+
+The connector downloads `install.url` (https only, at most 500 MB, redirects
+must stay on https), checks `sha256` when given, installs the package and
+deletes the download. `clearData` with an `install` uninstalls first, so the
+app starts as a fresh install.
+
+`crashes` returns one line per crash of `appId` since `since`: Android's crash
+log buffer, or the crash reports an iOS Simulator writes on its Mac. Drivers
+that cannot read crashes fail the invocation.
+
+A connector started with `--no-prepare` answers `prepare` with the error code
+`METHOD_DISABLED`. Connectors older than this method answer `Unknown method
+"prepare".`; newer ones give unknown methods the code `UNKNOWN_METHOD`.
+Callers should treat both as "settings not applied" and carry on.
 
 ## Device ids
 

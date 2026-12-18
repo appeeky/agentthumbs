@@ -212,6 +212,54 @@ export function registerPhoneTools(
         });
       }),
   );
+
+  server.registerTool(
+    "prepare",
+    {
+      title: "Prepare a test device",
+      description:
+        "Puts a test phone in a known state before a test run: language, text size, light or dark theme, network (Android emulators), an app installed from an https URL, cleared app data. Settings the phone cannot take are listed as skipped. Only for test devices.",
+      inputSchema: {
+        device,
+        locale: z.string().optional().describe('BCP 47 language tag, for example "es-MX".'),
+        font_scale: z.number().min(0.85).max(2).optional().describe("Text size, 1.0 is the default."),
+        theme: z.enum(["light", "dark"]).optional(),
+        network: z.enum(["normal", "slow", "flaky", "offline"]).optional().describe("Network shaping, Android emulators only."),
+        install_url: z.string().url().optional().describe("https URL of an APK (Android) or a zipped Simulator .app (iOS Simulator)."),
+        install_sha256: z.string().optional().describe("Expected sha256 of the download, hex."),
+        app_id: z.string().optional().describe("Package name or bundle id the install and clear_data are about."),
+        clear_data: z.boolean().optional().describe("Clear the app's data first."),
+      },
+      annotations: { destructiveHint: true },
+    },
+    ({ device: id, locale, font_scale, theme, network, install_url, install_sha256, app_id, clear_data }) =>
+      call({
+        method: "prepare",
+        device: id,
+        ...(locale !== undefined ? { locale } : {}),
+        ...(font_scale !== undefined ? { fontScale: font_scale } : {}),
+        ...(theme !== undefined ? { theme } : {}),
+        ...(network !== undefined ? { network } : {}),
+        ...(install_url !== undefined ? { install: { url: install_url, ...(install_sha256 ? { sha256: install_sha256 } : {}) } } : {}),
+        ...(app_id !== undefined ? { appId: app_id } : {}),
+        ...(clear_data !== undefined ? { clearData: clear_data } : {}),
+      }),
+  );
+
+  server.registerTool(
+    "crashes",
+    {
+      title: "Read app crashes",
+      description: "Crashes of an app since a time, one line each. Android devices and iOS Simulators.",
+      inputSchema: {
+        device,
+        app_id: z.string().min(1),
+        since: z.string().describe("ISO time, for example the time the test started."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    ({ device: id, app_id, since }) => call({ method: "crashes", device: id, appId: app_id, since }),
+  );
 }
 
 function toTarget(input: { element?: number | undefined; x?: number | undefined; y?: number | undefined }): WireTarget {
@@ -241,6 +289,15 @@ export function toToolResult(result: InvocationResult): CallToolResult {
       return text(`Copied to ${result.remotePath}. It is in the gallery now.`);
     case "done":
       return text(`${result.action}: done`);
+    case "prepared":
+      return text(
+        [
+          result.applied.length > 0 ? `Applied: ${result.applied.join(", ")}.` : "Nothing applied.",
+          ...result.skipped.map((s) => `Skipped ${s.setting}: ${s.reason}`),
+        ].join("\n"),
+      );
+    case "crashes":
+      return text(result.crashes.length > 0 ? result.crashes.join("\n") : "No crashes.");
   }
 }
 
