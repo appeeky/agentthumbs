@@ -2,6 +2,14 @@
 
 All notable changes to agentthumbs. The project follows [Semantic Versioning](https://semver.org); while it is at 0.x, a minor version can change the API.
 
+## 0.5.0 (2026-12-18)
+
+### Features
+
+- **docker:** agentthumbs-android image for emulator nodes ([ca36fdb](https://github.com/appeeky/agentthumbs/commit/ca36fdbcb941994866ad3224a03cdceb495d6ec6))
+- **serve:** AGENTTHUMBS_TOKEN for containers, --no-prepare ([2ececfb](https://github.com/appeeky/agentthumbs/commit/2ececfb254834154d54febaaea8656d1110d16c7))
+- **protocol:** prepare and crashes methods for test devices ([e4b7dab](https://github.com/appeeky/agentthumbs/commit/e4b7dab2f02b40cd2b21ddae1ffbb5d99488be8d))
+
 ## 0.4.1 (2026-12-07)
 
 ### Fixes
