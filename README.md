@@ -172,6 +172,17 @@ Downloads are https only, at most 500 MB, checked against `sha256` when given, a
 
 `prepare` changes settings and installs apps without asking a human: it is meant for test devices, and the approval gate is for taps that reach the outside world. A connector that shares personal phones can refuse it with `agentthumbs serve --no-prepare` (or `AGENTTHUMBS_NO_PREPARE=1`); callers then get a `METHOD_DISABLED` error. In code, pass `{ prepare: false }` to `LocalPhoneService` or `Connector`.
 
+## Android emulators in Docker
+
+[`docker/android`](docker/android) builds `ghcr.io/appeeky/agentthumbs-android`: headless Android emulators plus `agentthumbs serve`, for Linux servers with KVM. See [its README](docker/android/README.md).
+
+```bash
+docker run --rm --device /dev/kvm \
+  -e ACCEPT_ANDROID_SDK_LICENSE=yes -e EMULATORS=2 -e AGENTTHUMBS_TOKEN \
+  -v android-sdk:/opt/android-sdk-data \
+  ghcr.io/appeeky/agentthumbs-android
+```
+
 ## CLI
 
 The CLI is handy for debugging and scripts. It keeps the last observation so element ids work across calls.
